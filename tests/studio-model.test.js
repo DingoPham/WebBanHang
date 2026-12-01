@@ -1,0 +1,6 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');const {collection,media,libraryId}=require('../studio-model');const {normalize}=require('../product-model');
+const url='/media/12345678-1234-1234-1234-123456789abc';
+test('collection slug and deduplicated memberships',()=>{const c=collection({name:'Mùa hè',products:['0','0','1']});assert.equal(c.slug,'mua-he');assert.equal(c.status,'draft');assert.deepEqual(c.products,['0','1'])});
+test('collection validation',()=>{for(const b of [{sort:-1},{status:'hidden'},{products:[0]},{image:'javascript:alert(1)'},{name:''}])assert.throws(()=>collection({name:'Test',...b}))});
+test('dynamic category and library image compatibility',()=>{const p=normalize({name:'Test',type:'Tranh sơn dầu',price:100,image:url,gallery:[url]});assert.equal(p.type,'Tranh sơn dầu');assert.equal(p.image,url);assert.equal(libraryId(url),url.slice(7));assert.equal(libraryId('https://example.org'+url),null)});
+test('media binary validation',()=>{const image='data:image/png;base64,'+Buffer.from('89504e470d0a1a0a','hex').toString('base64');assert.equal(media({name:'test.png',image}).mime,'image/png');assert.throws(()=>media({name:'bad.png',image:'data:image/png;base64,AAAA'}));assert.throws(()=>media({name:'bad.svg',image:'data:image/svg+xml;base64,AAAA'}))});
