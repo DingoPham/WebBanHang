@@ -1,0 +1,16 @@
+'use strict';
+const crypto=require('node:crypto'),path=require('node:path'),{rateLimit}=require('express-rate-limit'),{tx}=require('./studio'),{normalize,line,field,fail}=require('./order-model'),{phoneKey}=require('./customer-model'),model=require('./shipping-model');
+const migration=`CREATE TABLE IF NOT EXISTS shipping_methods(id uuid PRIMARY KEY,data jsonb NOT NULL); ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_fee bigint CHECK(shipping_fee>=0); ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipping_method jsonb; ALTER TABLE orders ADD COLUMN IF NOT EXISTS shipment jsonb NOT NULL DEFAULT '{}';`;
+const rows=async c=>(await c.query("SELECT id,data FROM shipping_methods ORDER BY (data->>'sort')::int,id")).rows;
+async function choose(c,input,subtotal){return model.select(await rows(c),input.customer.city,subtotal,input.shippingId,input.expectedTotal)}
+function register(app,pool,auth){
+const limit=rateLimit({windowMs:15*60000,limit:30,standardHeaders:true,legacyHeaders:false,message:{error:'Quá nhiều yêu cầu'}});
+app.get('/api/admin/shipping',auth,async(req,res)=>res.json(await rows(pool)));
+app.post('/api/admin/shipping',auth,async(req,res)=>{const data=model.normalizeMethod(req.body);const id=crypto.randomUUID();await tx(pool,c=>c.query('INSERT INTO shipping_methods VALUES($1,$2)',[id,data]));res.status(201).json({id})});
+app.put('/api/admin/shipping/:id',auth,async(req,res)=>{const data=model.normalizeMethod(req.body);const r=await tx(pool,c=>c.query('UPDATE shipping_methods SET data=$2 WHERE id=$1',[req.params.id,data]));if(!r.rowCount)fail('Không tìm thấy phương thức',404);res.json({ok:true})});
+app.post('/api/shipping/quote',limit,async(req,res)=>{const city=field(req.body.city,100,true);const input=normalize({...req.body,key:crypto.randomUUID(),name:'Quote',phone:'0900000000',address:'Quote'});const result=await tx(pool,async c=>{let subtotal=0;for(const i of input.items){const p=(await c.query('SELECT data FROM products WHERE id=$1',[i.id])).rows[0]?.data;subtotal+=line(p,i.quantity).total}if(!Number.isSafeInteger(subtotal))fail('Tổng không hợp lệ');return {subtotal,options:model.options(await rows(c),city,subtotal)}});res.json(result)});
+app.put('/api/admin/orders/:id/shipment',auth,async(req,res)=>{const data=model.shipment(req.body);const r=await tx(pool,c=>c.query('UPDATE orders SET shipment=$2,updated_at=now() WHERE id=$1',[req.params.id,data]));if(!r.rowCount)fail('Không tìm thấy đơn',404);res.json({ok:true})});
+app.post('/api/order-tracking',limit,async(req,res)=>{const code=field(req.body.code,40,true).toUpperCase(),phone=field(req.body.phone,30,true);if(!/^DP-[A-F0-9]{32}$/.test(code))fail('Không tìm thấy đơn hàng',404);const o=(await pool.query('SELECT id,code,status,customer,shipment,shipping_fee,subtotal,shipping_method FROM orders WHERE code=$1',[code])).rows[0];if(!o||phoneKey(o.customer.phone)!==phoneKey(phone))fail('Không tìm thấy đơn hàng',404);const events=(await pool.query('SELECT status,created_at FROM order_events WHERE order_id=$1 ORDER BY id',[o.id])).rows;res.json({code:o.code,status:o.status,shipment:o.shipment,shipping_method:o.shipping_method,events})});
+app.get('/order-tracking',(req,res)=>res.set('Cache-Control','no-store').sendFile(path.join(__dirname,'public/order-tracking.html')));
+}
+module.exports={migration,register,choose};

@@ -1,0 +1,7 @@
+const {test}=require('node:test'),assert=require('node:assert/strict'),{normalizeMethod,options,select,shipment}=require('../shipping-model');
+const base={name:'Tiêu chuẩn',kind:'delivery',cities:['Hà Nội'],fee:25000,freeAt:500000,sort:0,active:true};const row={id:'a',data:normalizeMethod(base)};
+test('city matching and free shipping boundary',()=>{assert.equal(options([row],' HÀ NỘI ',499999)[0].fee,25000);assert.equal(options([row],'Hà Nội',500000)[0].fee,0);assert.equal(options([row],'Huế',500000).length,0)});
+test('disabled methods and pickup',()=>{assert.equal(options([{...row,data:{...row.data,active:false}}],'Hà Nội',0).length,0);assert.equal(options([{id:'b',data:normalizeMethod({...base,kind:'pickup',fee:0})}],'Huế',100)[0].fee,0)});
+test('server rejects stale or forged totals',()=>{assert.equal(select([row],'Hà Nội',300000,'a',325000).fee,25000);assert.throws(()=>select([row],'Hà Nội',300000,'a',300000));assert.throws(()=>select([row],'Huế',300000,'a',325000))});
+test('validate shipping configuration',()=>{assert.throws(()=>normalizeMethod({...base,fee:-1}));assert.throws(()=>normalizeMethod({...base,kind:'pickup'}));assert.throws(()=>normalizeMethod({...base,freeAt:1.2}))});
+test('tracking URL HTTPS only',()=>{assert.equal(shipment({url:'https://example.com/track'}).url,'https://example.com/track');assert.throws(()=>shipment({url:'javascript:alert(1)'}));assert.throws(()=>shipment({url:'https://x@y.com'}))});
